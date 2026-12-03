@@ -71,12 +71,14 @@ let click_uv = (iMouseClick.xy * iResolution.xy - iResolution.xy * 0.5) / min(iR
 ```
 
 A shader can also report **which entity was clicked** back to the CPU. For up to six frames after a
-click, vibe reads back the pixel at `(0,0)`: red `0` means no hit, anything else is `entity_id + 1`.
-Write it only for that one pixel and only briefly after the click:
+click, vibe reads back the pixel at `(0,0)`. It only counts as an answer when it carries the pick
+mark, green `165/255` and blue `90/255`; red is then `entity_id + 1`, or `0` for "clicked, nothing
+there". Unmarked pixels are ordinary scene colour and are ignored, so write the mark for misses too,
+and keep writing it for a moment so slow frames still catch it:
 
 ```wgsl
-if pos.x < 1.0 && pos.y < 1.0 && hit_id >= 0 && click_age < 0.1 {
-    return vec4<f32>(f32(hit_id + 1) / 255.0, 0.0, 0.0, 1.0);
+if pos.x < 1.0 && pos.y < 1.0 && clicked {
+    return vec4<f32>(f32(hit_id + 1) / 255.0, 165.0 / 255.0, 90.0 / 255.0, 1.0); // hit_id = -1 on a miss
 }
 ```
 

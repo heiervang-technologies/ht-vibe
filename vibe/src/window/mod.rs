@@ -166,6 +166,14 @@ impl ApplicationHandler for OutputRenderer<'_> {
         }
     }
 
+    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        // Tear the window state down while the Wayland connection is still alive.
+        // `run_app` drops the event loop (and its connection) before `self`, and
+        // egui-winit's clipboard worker then segfaulted destroying its proxies on
+        // the dead connection every time the window closed.
+        self.state = None;
+    }
+
     fn window_event(
         &mut self,
         event_loop: &winit::event_loop::ActiveEventLoop,
