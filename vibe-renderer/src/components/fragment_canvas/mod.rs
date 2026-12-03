@@ -612,12 +612,13 @@ impl Component for FragmentCanvas {
     /// GPU readback for shader-encoded click data.
     ///
     /// Some shaders encode hit-test results at pixel (0,0):
-    ///   - The shader writes `red = (entity_id + 1) / 255.0` at pixel (0,0) when a click
-    ///     hits an interactive entity.
-    ///   - Red channel = 0 means no hit; red > 0 means hit with `entity_id = red - 1`.
+    ///   - The shader writes a marked pixel at (0,0): green = 165/255 and blue = 90/255
+    ///     (`PICK_MARK_G`/`PICK_MARK_B`), red = `entity_id + 1` (0 = no hit).
+    ///   - Without the mark the pixel is ordinary scene colour and is ignored, so shaders
+    ///     that do not report picks never produce one.
     ///
     /// This method copies pixel (0,0) to a staging buffer, maps it, and decodes the red
-    /// channel. On a hit, the id is stored and returned once by `take_pick`.
+    /// pixel. On a hit, the id is stored and returned once by `take_pick`.
     fn post_render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
         if self.readback_frames_remaining == 0 {
             return;
@@ -666,20 +667,16 @@ impl Component for FragmentCanvas {
             drop(data);
             self.readback_buffer.unmap();
 
-            // Decode red channel. Surface format determines byte order:
-            //   BGRA: bytes = [B, G, R, A] → red is bytes[2]
-            //   RGBA: bytes = [R, G, B, A] → red is bytes[0]
-            let red = match self.surface_format {
-                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => bytes[2],
-                _ => bytes[0],
-            };
-
-            if red > 0 {
-                // Hit! Decode the pick id.
-                self.pending_pick = Some((red - 1) as u32);
-                self.readback_frames_remaining = 0;
-            } else {
-                self.readback_frames_remaining -= 1;
+            match decode_pick_pixel(bytes, self.surface_format) {
+                PickPixel::Hit(id) => {
+                    self.pending_pick = Some(id);
+                    self.readback_frames_remaining = 0;
+                }
+                // The shader answered "nothing there": stop reading back.
+                PickPixel::Miss => self.readback_frames_remaining = 0,
+                // Ordinary scene colour: this shader does not report picks (or has not
+                // rendered the click yet). Never treat it as an id.
+                PickPixel::Scene => self.readback_frames_remaining -= 1,
             }
         } else {
             self.readback_buffer.unmap();
@@ -719,5 +716,67 @@ impl Component for FragmentCanvas {
         ];
 
         queue.write_buffer(&self.icolors, 0, bytemuck::cast_slice(&colors_vec4));
+    }
+}
+
+/// Green and blue bytes that mark pixel (0,0) as a pick answer rather than scene colour.
+pub const PICK_MARK_G: u8 = 165;
+pub const PICK_MARK_B: u8 = 90;
+
+#[derive(Debug, PartialEq, Eq)]
+enum PickPixel {
+    Hit(u32),
+    Miss,
+    Scene,
+}
+
+fn decode_pick_pixel(bytes: [u8; 4], format: wgpu::TextureFormat) -> PickPixel {
+    let (r, g, b) = match format {
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
+            (bytes[2], bytes[1], bytes[0])
+        }
+        _ => (bytes[0], bytes[1], bytes[2]),
+    };
+    if g != PICK_MARK_G || b != PICK_MARK_B {
+        return PickPixel::Scene;
+    }
+    match r {
+        0 => PickPixel::Miss,
+        r => PickPixel::Hit(u32::from(r) - 1),
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+    use wgpu::TextureFormat::{Bgra8Unorm, Rgba8Unorm};
+
+    #[test]
+    fn marked_pixel_decodes_in_both_byte_orders() {
+        assert_eq!(
+            decode_pick_pixel([21, 165, 90, 255], Rgba8Unorm),
+            PickPixel::Hit(20)
+        );
+        assert_eq!(
+            decode_pick_pixel([90, 165, 21, 255], Bgra8Unorm),
+            PickPixel::Hit(20)
+        );
+        assert_eq!(
+            decode_pick_pixel([0, 165, 90, 255], Rgba8Unorm),
+            PickPixel::Miss
+        );
+    }
+
+    #[test]
+    fn scene_colour_is_never_a_pick() {
+        // Sky-ish top-left pixel: red is non-zero but there is no mark.
+        assert_eq!(
+            decode_pick_pixel([68, 80, 104, 255], Rgba8Unorm),
+            PickPixel::Scene
+        );
+        assert_eq!(
+            decode_pick_pixel([104, 80, 68, 255], Bgra8Unorm),
+            PickPixel::Scene
+        );
     }
 }

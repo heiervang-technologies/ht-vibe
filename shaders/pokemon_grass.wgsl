@@ -1107,7 +1107,11 @@ fn main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
 
     // Pre-compute click hits for each ground Pokemon
+    // Several sprites can overlap the click; the nearest one (smallest depth)
+    // is the one drawn on top, so it is the one that gets picked.
     var pk_click_hit: array<f32, 8>;
+    var nearest_hit_depth: f32 = 1e9;
+    var nearest_hit: i32 = -1;
     for (var ci = 0; ci < NUM_POKEMON; ci++) {
         pk_click_hit[ci] = 0.0;
         if click_valid < 0.5 || pk_depth[ci] < 0.1 { continue; }
@@ -1121,8 +1125,16 @@ fn main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let cright = cfs.x + csw * 0.5;
         pk_click_hit[ci] = step(cleft, click_uv.x) * step(click_uv.x, cright) *
             step(chead, click_uv.y) * step(click_uv.y, cfoot);
-        if pk_click_hit[ci] > 0.5 { click_hit_species = pk_idx[ci]; }
+        if pk_click_hit[ci] > 0.5 && pk_depth[ci] < nearest_hit_depth {
+            nearest_hit_depth = pk_depth[ci];
+            nearest_hit = ci;
+        }
     }
+    // Only the picked sprite bounces, so the cry matches what visibly reacts.
+    for (var ci = 0; ci < NUM_POKEMON; ci++) {
+        pk_click_hit[ci] = select(0.0, 1.0, ci == nearest_hit);
+    }
+    if nearest_hit >= 0 { click_hit_species = pk_idx[nearest_hit]; }
 
     // Sort indices by depth (descending = back-to-front, farthest first)
     // Simple bubble sort for NUM_POKEMON elements
@@ -1272,14 +1284,13 @@ fn main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     color = balanced_exposure(color);
 
     // ──── GPU→CPU species encoding (pixel 0,0 readback) ────
-    // When a click hits a Pokemon, encode the atlas row in the red channel of pixel (0,0).
-    // The CPU-side readback (FragmentCanvas::post_render) copies this pixel to a staging
-    // buffer and decodes red; the app exports it as `id=N` in $XDG_RUNTIME_DIR/vibe/pick.
-    //
-    // Encoding: red = (atlas_row + 1) / 255.0 (so red=0 means "no hit")
-    // Timing: only encode for 0.1s after the click (readback tries for 6 frames)
-    if pos.x < 1.0 && pos.y < 1.0 && click_hit_species >= 0 && click_age < 0.1 {
-        return vec4<f32>(f32(click_hit_species + 1) / 255.0, 0.0, 0.0, 1.0);
+    // After a click, vibe reads pixel (0,0) back for a few frames. A pick answer is
+    // marked with green = 165/255, blue = 90/255; red = atlas_row + 1, or 0 for a miss.
+    // Unmarked pixels are scene colour and are ignored, so a miss must be written
+    // explicitly too. The app exports hits as `id=N` in $XDG_RUNTIME_DIR/vibe/pick.
+    // 0.5s covers the six readback frames even at 12 fps.
+    if pos.x < 1.0 && pos.y < 1.0 && click_valid > 0.5 && click_age < 0.5 {
+        return vec4<f32>(f32(click_hit_species + 1) / 255.0, 165.0 / 255.0, 90.0 / 255.0, 1.0);
     }
 
     return vec4<f32>(

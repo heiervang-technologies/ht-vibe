@@ -56,6 +56,8 @@ ATLAS_TO_POKEDEX = {
     24: 389, 25: 470,
     # Flyers
     26: 18, 27: 169, 28: 176, 29: 198, 30: 277, 31: 380, 32: 381,
+    # Mythicals (rare flyers, rows 33-37)
+    33: 151, 34: 251, 35: 385, 36: 491, 37: 492,
 }
 
 
@@ -77,46 +79,60 @@ def play_cry(atlas_row: int):
     pokedex = ATLAS_TO_POKEDEX.get(atlas_row)
     if pokedex is None:
         return
-    cry_file = CRIES_DIR / f"{pokedex}.ogg"
-    if not cry_file.exists():
+    cry_file = next(
+        (f for f in (CRIES_DIR / f"{pokedex}.{ext}" for ext in ("ogg", "wav")) if f.exists()),
+        None,
+    )
+    if cry_file is None:
+        print(f"No cry for #{pokedex} in {CRIES_DIR} (see utils/build-pokemon-assets.py)", flush=True)
         return
     vol = int(65536 * VOLUME)
     subprocess.Popen(
         ["paplay", f"--volume={vol}", str(cry_file)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Cry: #{pokedex} (atlas row {atlas_row})")
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Cry: #{pokedex} (atlas row {atlas_row})", flush=True)
+
+
+def current_mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except FileNotFoundError:
+        return 0.0
 
 
 def main():
     print("Pokemon Click Cry Daemon started")
     print(f"  Watching: {pick_file()}")
-    print(f"  Cries dir: {CRIES_DIR}")
-    last_mtime = 0.0
-    last_path = None
+    print(f"  Cries dir: {CRIES_DIR}", flush=True)
+    if not CRIES_DIR.is_dir():
+        print("  Cries dir is missing; build it with utils/build-pokemon-assets.py", flush=True)
+    # Start from the file's current mtime: a pick left over from before the
+    # daemon started is not a click, and must not play a cry.
+    last_path = pick_file()
+    last_mtime = current_mtime(last_path)
     last_cry_time = 0.0
 
     while True:
         try:
             path = pick_file()
             if path != last_path:
+                # The new pick file appeared (vibe was upgraded or restarted):
+                # its first write is a real click, so start from zero.
                 last_path, last_mtime = path, 0.0
-            mtime = os.path.getmtime(path)
+            mtime = current_mtime(path)
             if mtime > last_mtime:
                 atlas_row = parse_species_file(path)
-                if atlas_row is None:
-                    continue
-                last_mtime = mtime
-                now = time.time()
-                if now - last_cry_time >= DEBOUNCE:
-                    play_cry(atlas_row)
-                    last_cry_time = now
-        except FileNotFoundError:
-            pass
+                if atlas_row is not None:
+                    last_mtime = mtime
+                    now = time.time()
+                    if now - last_cry_time >= DEBOUNCE:
+                        play_cry(atlas_row)
+                        last_cry_time = now
+            time.sleep(1.0 / POLL_HZ)
         except KeyboardInterrupt:
             print("\nStopped.")
             break
-        time.sleep(1.0 / POLL_HZ)
 
 
 if __name__ == "__main__":

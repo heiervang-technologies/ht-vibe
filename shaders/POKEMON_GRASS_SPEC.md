@@ -1,15 +1,19 @@
 # Pokemon Grass Shader Spec
 
 Fragment shader: `pokemon_grass.wgsl`
-Texture: `assets/pokemon_walk_atlas.png` (384x1056, RGBA)
+Texture: `~/.config/vibe/assets/pokemon_walk_atlas.png` (384x1216, RGBA)
+
+The atlas and the cries are not in this repository. Build both from a local
+pokeemerald-expansion checkout with `utils/build-pokemon-assets.py --source <path>`.
 
 ## Sprite Atlas Layout
 
-- 12 columns x 33 rows, each frame 32x32 pixels
+- 12 columns x 38 rows, each frame 32x32 pixels
 - 4 directions x 3 frames per direction (ping-pong: 0→1→2→1→0)
   - Cols 0-2: down, Cols 3-5: left, Cols 6-8: right, Cols 9-11: up
 - Rows 0-25: ground Pokemon (26 species)
 - Rows 26-32: flying Pokemon (7 species)
+- Rows 33-37: mythical flyers (Mew, Celebi, Jirachi, Darkrai, Shaymin; rare tier)
 
 ## Species Table
 
@@ -121,7 +125,8 @@ Uses `iMouseClick` uniform (xy = click position [0,1], z = click time).
 
 - **Visual**: Clicked Pokemon bounces with 3 diminishing arcs over 0.6s
 - **Audio**: Companion daemon (`pokemon-click-cry.py`) plays the clicked species' cry
-- **Hit testing**: Click UV tested against all 13 entity sprite bounds
+- **Hit testing**: Click UV tested against all 13 entity sprite bounds; when sprites overlap, the nearest one wins
+- **Pick pixel**: pixel (0,0) carries the pick mark (see SHADER_WRITING.md, Clicks and Picking) for 0.5s after a click, on hits and misses
 - **Debounce**: 0.5s minimum between cries
 
 ## Color Palette

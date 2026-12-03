@@ -67,3 +67,18 @@ class PickFileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AssetTableTests(unittest.TestCase):
+    def test_asset_builder_matches_cry_table(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow not installed")
+        builder_spec = importlib.util.spec_from_file_location(
+            "build_pokemon_assets", Path(__file__).parents[1] / "build-pokemon-assets.py"
+        )
+        builder = importlib.util.module_from_spec(builder_spec)
+        builder_spec.loader.exec_module(builder)
+        rows = {row: dex for row, (_, dex) in enumerate(builder.SPECIES)}
+        self.assertEqual(rows, module.ATLAS_TO_POKEDEX)
